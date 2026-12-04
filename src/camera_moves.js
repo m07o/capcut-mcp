@@ -490,16 +490,37 @@ export function listCameraMoves(category) {
     .map(([name, m]) => ({ name, category: m.category, description: m.description }));
 }
 
-export function buildCameraMoveKeyframes(moveName, { startSec = 0, endSec = 2, intensity = 1, focusX = 0, focusY = 0 } = {}) {
+export function buildCameraMoveKeyframes(moveName, { startSec = 0, endSec = 2, intensity = 1, focusX = 0, focusY = 0, baseScale = 1, baseX = 0, baseY = 0 } = {}) {
   const key = String(moveName || '').toLowerCase().trim();
   const move = MOVES[key];
   if (!move) {
     throw new Error(`Unknown camera move: ${moveName}. Use capcut_list_camera_moves to see all ${Object.keys(MOVES).length} presets.`);
   }
   const inten = clamp(Number(intensity) || 1, 0.1, 3.0);
+  const bScale = Math.max(0.1, Number(baseScale) || 1);
+  const bX = Number(baseX) || 0;
+  const bY = Number(baseY) || 0;
+  const rawKfs = move.build(startSec, endSec, inten, focusX, focusY);
+  const scaleByTime = new Map();
+  const adjusted = rawKfs.map(kf => {
+    if (kf.property === 'scale_x' || kf.property === 'scale_y') {
+      const s = +(kf.value * bScale).toFixed(4);
+      scaleByTime.set(kf.timeSec, s);
+      return { ...kf, value: s };
+    }
+    return { ...kf };
+  });
+  for (const kf of adjusted) {
+    if (kf.property === 'position_x' || kf.property === 'position_y') {
+      const s = scaleByTime.get(kf.timeSec) ?? bScale;
+      const maxShift = Math.max(0, s - 1);
+      const base = kf.property === 'position_x' ? bX : bY;
+      kf.value = +clamp(base + kf.value, -maxShift, maxShift).toFixed(4);
+    }
+  }
   return {
     move: key,
     category: move.category,
-    keyframes: move.build(startSec, endSec, inten, focusX, focusY),
+    keyframes: adjusted,
   };
 }

@@ -248,7 +248,7 @@ export function renderShapePng(outPath, opts = {}) {
       }
     }
   } else if (shape === 'curved_line' || shape === 'line' || shape === 'pen') {
-    const pts = Array.isArray(opts.points) && opts.points.length >= 2
+    let pts = Array.isArray(opts.points) && opts.points.length >= 2
       ? opts.points
       : [
           [0.1 * w, 0.75 * h],
@@ -256,6 +256,9 @@ export function renderShapePng(outPath, opts = {}) {
           [0.65 * w, 0.85 * h],
           [0.9 * w, 0.25 * h],
         ];
+    if (pts.every(([x, y]) => x >= 0 && x <= 1 && y >= 0 && y <= 1)) {
+      pts = pts.map(([x, y]) => [x * w, y * h]);
+    }
     const samples = [];
     const steps = 120;
     if (pts.length === 4) {

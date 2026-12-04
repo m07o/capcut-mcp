@@ -49,8 +49,9 @@ s.tool('capcut_set_canvas', 'Set canvas aspect ratio (9:16, 16:9, 1:1, 4:5, 3:4,
 
 s.tool('capcut_list_presets', 'Search available CapCut slugs for masks, transitions, scene_effects, character_effects, image_intros/outros/combos, text_intros/outros/loop_anims.',
   { category: z.string().optional().describe('e.g. masks, transitions, scene_effects, text_intros, image_intros'),
-    search: z.string().optional().describe('keyword filter e.g. blur, chromatic, wide, type, slide, fade, filmstrip') },
-  wrap(async ({ category, search }) => listPresets({ category, search })));
+    search: z.string().optional().describe('keyword filter e.g. blur, chromatic, wide, type, slide, fade, filmstrip'),
+    freeOnly: z.boolean().optional().describe('if true, excludes VIP/Pro-only presets') },
+  wrap(async ({ category, search, freeOnly }) => listPresets({ category, search, freeOnly })));
 
 // ---- Media & Procedural Shapes ----
 s.tool('capcut_add_video', 'Add a video clip at a time on a track. Session edit; call capcut_save to persist.',
@@ -78,6 +79,7 @@ s.tool('capcut_add_shape', 'Generate a crisp PNG shape/background/gradient/grid/
     strokeWidth: z.number().optional().describe('stroke/line thickness in px'),
     points: z.array(z.array(z.number()).length(2)).optional().describe('control points [[x,y], ...] for curved_line/line (2=line, 3=quadratic, 4=cubic Bezier)'),
     gridSpacing: z.number().optional().describe('grid cell spacing in px'),
+    barRatio: z.number().optional().describe('letterbox bar height ratio (default 0.12)'),
     fillAlpha: z.number().optional().describe('0..1 fill alpha'),
     trackIndex: z.number().int().optional(), trackRenderIndex: z.number().int().optional(),
     scale: z.number().optional(), posX: z.number().optional(), posY: z.number().optional(),
@@ -92,9 +94,11 @@ s.tool('capcut_add_text', 'Add a text overlay with optional bold/italic/stroke/s
     alignment: z.enum(['left', 'center', 'right']).optional(),
     borderWidth: z.number().optional(), borderColor: z.string().optional(),
     hasShadow: z.boolean().optional(), shadowColor: z.string().optional(), shadowDistance: z.number().optional(),
-    bgColor: z.string().optional(), bgRoundRadius: z.number().optional(),
+    letterSpacing: z.number().optional(), lineSpacing: z.number().optional(), shadowAlpha: z.number().optional(),
+    bgColor: z.string().optional(), bgAlpha: z.number().optional(), bgRoundRadius: z.number().optional(),
     curve: z.number().optional().describe('curved text angle (-360..360, 0=off)'),
-    posX: z.number().optional(), posY: z.number().optional(), opacity: z.number().optional(), trackIndex: z.number().int().optional() },
+    posX: z.number().optional(), posY: z.number().optional(), opacity: z.number().optional(),
+    trackIndex: z.number().int().optional(), trackRenderIndex: z.number().int().optional() },
   wrap(async (a) => get(a.draft).addText(a.text, { ...a, atUs: sec(a.atSec), durUs: sec(a.durSec) })));
 
 s.tool('capcut_set_text_style', 'Update rich styling (text, font, size, color, bold, italic, stroke, shadow, bg box, curve, alignment, spacing) on an existing text segment.',
@@ -133,9 +137,9 @@ s.tool('capcut_duplicate_segment', 'Duplicate a segment with its own independent
   wrap(async ({ draft, segmentId, atSec, newTrack, trackIndex, trackRenderIndex }) =>
     get(draft).duplicateSegment(segmentId, { atUs: sec(atSec), newTrack, trackIndex, trackRenderIndex })));
 
-s.tool('capcut_freeze_frame', 'Extract a freeze frame from a video segment at atSec (default: end of clip) and place it for durSec.',
-  { draft: z.string(), segmentId: z.string(), atSec: z.number().optional(), durSec: z.number().optional(), trackIndex: z.number().int().optional() },
-  wrap(async ({ draft, segmentId, atSec, durSec, trackIndex }) => get(draft).freezeFrame(segmentId, { atSec, durSec, trackIndex })));
+s.tool('capcut_freeze_frame', 'Extract a freeze frame from a video segment at atSec (default: end of clip) and place it for durSec (auto-ripples colliding clips if ripple:true).',
+  { draft: z.string(), segmentId: z.string(), atSec: z.number().optional(), durSec: z.number().optional(), trackIndex: z.number().int().optional(), ripple: z.boolean().optional() },
+  wrap(async ({ draft, segmentId, atSec, durSec, trackIndex, ripple }) => get(draft).freezeFrame(segmentId, { atSec, durSec, trackIndex, ripple })));
 
 s.tool('capcut_delete_segment', 'Remove a segment.',
   { draft: z.string(), segmentId: z.string() }, wrap(async ({ draft, segmentId }) => get(draft).deleteSegment(segmentId)));
@@ -207,7 +211,7 @@ s.tool('capcut_set_color_adjust', 'Adjust color/tone (brightness, contrast, satu
   { draft: z.string(), segmentId: z.string(),
     brightness: z.number().optional().describe('-1..1'), contrast: z.number().optional().describe('-1..1'),
     saturation: z.number().optional().describe('-1..1'), exposure: z.number().optional().describe('-1..1'),
-    white: z.number().optional().describe('-1..1 (highlights)'), shadows: z.number().optional().describe('-1..1'),
+    white: z.number().optional().describe('-1..1'), highlights: z.number().optional().describe('-1..1'), shadows: z.number().optional().describe('-1..1'),
     black: z.number().optional().describe('-1..1'), clarity: z.number().optional().describe('0..1'),
     temperature: z.number().optional().describe('-1..1'), sharpness: z.number().optional().describe('0..1'),
     shadowSilhouette: z.boolean().optional().describe('true = pull curves/brightness down to pure black silhouette for drop shadows') },
@@ -254,6 +258,7 @@ s.tool('capcut_add_subtitle', 'Import SRT/VTT subtitles (raw text or srtPath) wi
     srt: z.string().optional().describe('raw SRT or WebVTT content'),
     srtPath: z.string().optional().describe('path to .srt or .vtt file'),
     trackIndex: z.number().int().optional(),
+    trackRenderIndex: z.number().int().optional(),
     offsetSec: z.number().optional(),
     fontSize: z.number().optional(),
     color: z.string().optional(),
@@ -383,6 +388,7 @@ s.tool('capcut_add_sticker', 'Add a CapCut sticker by resourceId/stickerId onto 
     atSec: z.number(),
     durSec: z.number().optional(),
     trackIndex: z.number().int().optional(),
+    trackRenderIndex: z.number().int().optional(),
     posX: z.number().optional(),
     posY: z.number().optional(),
     scale: z.number().optional(),
@@ -418,8 +424,8 @@ s.tool('capcut_ripple_edit', 'Delete or trim a segment and automatically shift s
 s.tool('capcut_raw_patch', 'Advanced escape hatch: deep-merge a JSON patch into draft_content (undocumented ops). Use with care.',
   { draft: z.string(), patch: z.record(z.any()) }, wrap(async ({ draft, patch }) => get(draft).rawPatch(patch)));
 
-s.tool('capcut_validate', 'Check the (in-session) draft for overlaps, duplicate ids/render_index, missing media.',
-  { draft: z.string() }, wrap(async ({ draft }) => get(draft).validate()));
+s.tool('capcut_validate', 'Check the draft for overlaps, duplicate ids/render_index, missing media (reads live session if open, else disk).',
+  { draft: z.string() }, wrap(async ({ draft }) => (open.has(draft) ? open.get(draft) : new CapCutDraft(draft)).validate()));
 
 s.tool('capcut_save', 'Write session edits to disk (backs up .mcpbak, validates). Refuses if CapCut is open unless force:true.',
   { draft: z.string(), force: z.boolean().optional() },

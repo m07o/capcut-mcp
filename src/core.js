@@ -255,11 +255,11 @@ const FALLBACK_TEXT_TEMPLATE = {
 };
 
 function probeDur(file) {
-  try { return Math.round(parseFloat(execSync(`ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "${file}"`).toString().trim()) * US); }
+  try { return Math.round(parseFloat(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', file], { encoding: 'utf8' }).trim()) * US); }
   catch { return 5 * US; }
 }
 function probeWH(file) {
-  try { const [w, h] = execSync(`ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0:s=x "${file}"`).toString().trim().split('x').map(Number); return { w: w || 1920, h: h || 1080 }; }
+  try { const [w, h] = execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0:s=x', file], { encoding: 'utf8' }).trim().split('x').map(Number); return { w: w || 1920, h: h || 1080 }; }
   catch { return { w: 1920, h: 1080 }; }
 }
 
@@ -296,7 +296,7 @@ export function listDrafts() {
   });
 }
 
-export function listPresets({ category, search } = {}) {
+export function listPresets({ category, search, freeOnly = false } = {}) {
   const enums = loadEnums();
   const categories = category ? [category] : Object.keys(enums);
   const q = search ? String(search).toLowerCase().trim() : '';
@@ -306,6 +306,7 @@ export function listPresets({ category, search } = {}) {
     if (!Array.isArray(arr)) continue;
     const filtered = arr
       .filter(item => {
+        if (freeOnly && item.is_vip) return false;
         if (!q) return true;
         const hay = `${item.slug || ''} ${item.name || ''} ${item.title || ''} ${item.member || ''}`.toLowerCase();
         return hay.includes(q);
@@ -466,6 +467,7 @@ export class CapCutDraft {
       strokeWidth: opts.strokeWidth ?? opts.weight,
       points: opts.points,
       gridSpacing: opts.gridSpacing,
+      barRatio: opts.barRatio,
       alpha: opts.fillAlpha,
     });
     const res = this._addMedia('image', outPath, {
@@ -535,6 +537,9 @@ export class CapCutDraft {
     if (opts.color != null) mat.text_color = opts.color;
     if (opts.fontName != null) mat.font_name = opts.fontName;
     if (opts.alpha != null) mat.text_alpha = opts.alpha;
+    if (opts.bold != null) mat.bold_width = opts.bold ? 0.008 : 0.0;
+    if (opts.italic != null) mat.italic_degree = opts.italic ? 10 : 0;
+    if (opts.underline != null) mat.underline = !!opts.underline;
     if (opts.alignment != null) {
       const map = { left: 0, center: 1, centre: 1, right: 2 };
       mat.alignment = typeof opts.alignment === 'string' ? (map[opts.alignment.toLowerCase()] ?? 1) : opts.alignment;
@@ -649,24 +654,58 @@ export class CapCutDraft {
     return { segmentId: copy.id, materialId: copy.material_id, trackIndex: this.content.tracks.indexOf(targetTrack) };
   }
 
-  freezeFrame(segmentId, { atSec, durSec = 2, trackIndex } = {}) {
+  _ensureUniqueMaterial(seg) {
+    let refCount = 0;
+    for (const tr of this.content.tracks) {
+      for (const x of (tr.segments || [])) {
+        if (x.material_id === seg.material_id) refCount++;
+      }
+    }
+    if (refCount > 1) {
+      const [k, mat] = findMat(this.content, seg.material_id);
+      if (k && mat) {
+        const copy = clone(mat);
+        copy.id = uid();
+        this._mats(k).push(copy);
+        seg.material_id = copy.id;
+        return [k, copy];
+      }
+    }
+    return findMat(this.content, seg.material_id);
+  }
+
+  freezeFrame(segmentId, { atSec, durSec = 2, trackIndex, ripple = true } = {}) {
     const { tr, s } = this._find(segmentId);
     const [, mat] = findMat(this.content, s.material_id);
     if (!mat || !mat.path || !fs.existsSync(mat.path)) throw new Error('Source media file not found for freezeFrame');
     const segStart = s.target_timerange.start;
     const segDur = s.target_timerange.duration;
     const targetUs = atSec != null ? Math.round(atSec * US) : (segStart + segDur);
+    const freezeDurUs = Math.round(durSec * US);
     const offsetInSeg = Math.max(0, Math.min(segDur - 50000, targetUs - segStart));
     const srcSec = ((s.source_timerange?.start || 0) + offsetInSeg * (s.speed || 1)) / US;
 
     const outDir = path.join(this.dir, 'assets', 'freeze');
     fs.mkdirSync(outDir, { recursive: true });
     const outPath = path.join(outDir, `freeze_${uid().slice(0, 8)}.png`);
-    execSync(`ffmpeg -y -ss ${srcSec.toFixed(3)} -i "${mat.path}" -frames:v 1 -q:v 2 "${outPath}"`, { stdio: 'ignore' });
-    const ti = trackIndex != null ? trackIndex : this.content.tracks.indexOf(tr);
+    execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-ss', srcSec.toFixed(3), '-i', mat.path, '-frames:v', '1', '-q:v', '2', outPath]);
+    let ti = trackIndex != null ? trackIndex : this.content.tracks.indexOf(tr);
+    const targetTrack = this.content.tracks[ti];
+    const hasCollision = targetTrack && (targetTrack.segments || []).some(
+      x => x.target_timerange.start < targetUs + freezeDurUs && (x.target_timerange.start + x.target_timerange.duration) > targetUs
+    );
+    if (hasCollision) {
+      if (ripple) {
+        for (const x of (targetTrack.segments || [])) {
+          if (x.target_timerange.start >= targetUs - 1000) x.target_timerange.start += freezeDurUs;
+        }
+      } else {
+        ti = this.addTrack('video', 'freeze-overlay');
+      }
+    }
     return this.addImage(outPath, {
       atUs: targetUs,
-      durUs: Math.round(durSec * US),
+      durUs: freezeDurUs,
       trackIndex: ti,
       scale: s.clip?.scale?.x,
       posX: s.clip?.transform?.x,
@@ -715,10 +754,21 @@ export class CapCutDraft {
         const { s } = this._find(segmentId);
         const rel = Math.max(0, t - s.target_timerange.start / US);
         if (style === 'zoom-punch') {
-          this.addKeyframes(segmentId, [
-            { property: 'scale', timeSec: rel, value: 1.25 },
-            { property: 'scale', timeSec: rel + durSec, value: 1.0, easing: 'cubic-out' },
-          ]);
+          const baseScale = s.clip?.scale?.x || 1;
+          const hasSplitScale = (s.common_keyframes || []).some(l => l.property_type === 'KFTypeScaleX' || l.property_type === 'KFTypeScaleY');
+          if (hasSplitScale) {
+            this.addKeyframes(segmentId, [
+              { property: 'scale_x', timeSec: rel, value: +(1.25 * baseScale).toFixed(4) },
+              { property: 'scale_y', timeSec: rel, value: +(1.25 * baseScale).toFixed(4) },
+              { property: 'scale_x', timeSec: rel + durSec, value: +baseScale.toFixed(4), easing: 'cubic-out' },
+              { property: 'scale_y', timeSec: rel + durSec, value: +baseScale.toFixed(4), easing: 'cubic-out' },
+            ]);
+          } else {
+            this.addKeyframes(segmentId, [
+              { property: 'scale', timeSec: rel, value: +(1.25 * baseScale).toFixed(4) },
+              { property: 'scale', timeSec: rel + durSec, value: +baseScale.toFixed(4), easing: 'cubic-out' },
+            ]);
+          }
         } else if (style === 'spin-blur') {
           this.addKeyframes(segmentId, [
             { property: 'rotation', timeSec: rel, value: 0 },
@@ -732,7 +782,7 @@ export class CapCutDraft {
 
   enhanceClip(segmentId, { sharpen = 1.0, upscale4k = false } = {}) {
     const { s } = this._find(segmentId);
-    const [, mat] = findMat(this.content, s.material_id);
+    const [, mat] = this._ensureUniqueMaterial(s);
     if (!mat || !mat.path || !fs.existsSync(mat.path)) throw new Error('Source media file not found for enhanceClip');
     const outDir = path.join(this.dir, 'assets', 'enhanced');
     fs.mkdirSync(outDir, { recursive: true });
@@ -744,8 +794,10 @@ export class CapCutDraft {
       const amt = Math.min(2.0, Math.max(0.1, sharpen)).toFixed(2);
       vf.push(`unsharp=5:5:${amt}:5:5:0.3`);
     }
-    const vfArg = vf.length ? `-vf "${vf.join(',')}"` : '';
-    execSync(`ffmpeg -y -i "${mat.path}" ${vfArg} -c:a copy "${outPath}"`, { stdio: 'ignore' });
+    const args = ['-hide_banner', '-loglevel', 'error', '-y', '-i', mat.path];
+    if (vf.length) args.push('-vf', vf.join(','));
+    args.push('-c:a', 'copy', outPath);
+    execFileSync('ffmpeg', args);
     mat.path = outPath.replace(/\\/g, '/');
     mat.material_name = path.basename(outPath);
     const { w, h } = probeWH(outPath);
@@ -837,6 +889,7 @@ export class CapCutDraft {
           }
         }
       }
+      list.keyframe_list = list.keyframe_list.filter(k => Math.abs(k.time_offset - timeUs) >= 1000);
       list.keyframe_list.push(entry);
       list.keyframe_list.sort((a, b) => a.time_offset - b.time_offset);
     }
@@ -953,7 +1006,7 @@ export class CapCutDraft {
   setMatting(segmentId, enabled = true) {
     const { tr, s } = this._find(segmentId);
     if (tr.type !== 'video') throw new Error(`Matting only applies to video/photo segments`);
-    const [, mat] = findMat(this.content, s.material_id);
+    const [, mat] = this._ensureUniqueMaterial(s);
     if (!mat) throw new Error(`Missing video material for segment ${segmentId}`);
     const cur = (mat.matting && typeof mat.matting === 'object') ? mat.matting : {};
     mat.matting = {
@@ -1185,8 +1238,9 @@ export class CapCutDraft {
       tracks: [],
     });
 
+    const sortedItems = [...foundItems].sort((a, b) => this.content.tracks.indexOf(a.tr) - this.content.tracks.indexOf(b.tr));
     const trackMap = new Map();
-    for (const { tr, s } of foundItems) {
+    for (const { tr, s } of sortedItems) {
       if (!trackMap.has(tr.id)) {
         const subTr = clone(tr);
         subTr.id = uid();
@@ -1259,12 +1313,12 @@ export class CapCutDraft {
 
     let targetTrackIdx = trackIndex;
     if (targetTrackIdx == null) {
-      const tr = this.addTrack('text');
-      targetTrackIdx = tr.trackIndex;
+      targetTrackIdx = this.addTrack('text');
     }
 
     const offsetUs = Math.round((offsetSec || 0) * US);
     const added = [];
+    const warnings = [];
     for (const cue of cues) {
       const atUs = Math.max(0, cue.startUs + offsetUs);
       const durUs = Math.max(100000, cue.endUs - cue.startUs);
@@ -1287,11 +1341,15 @@ export class CapCutDraft {
         }
       }
       if (animation) {
-        try { this.addAnimation(res.segmentId, { type: 'in', name: animation, durUs: Math.min(300000, Math.round(durUs * 0.4)) }); } catch {}
+        try {
+          this.addAnimation(res.segmentId, { kind: 'in', slug: animation, durSec: Math.min(0.3, (durUs / US) * 0.4) });
+        } catch (e) {
+          warnings.push(`animation '${animation}' failed: ${e.message}`);
+        }
       }
       added.push({ segmentId: res.segmentId, startSec: +(atUs / US).toFixed(3), endSec: +((atUs + durUs) / US).toFixed(3), text: cue.text });
     }
-    return { trackIndex: targetTrackIdx, count: added.length, cues: added };
+    return { trackIndex: targetTrackIdx, count: added.length, cues: added, ...(warnings.length ? { warnings: [...new Set(warnings)] } : {}) };
   }
 
   restyleCaptions({ trackIndex, animation, animDurSec = 0.3, dryRun = false, ...styleOpts } = {}) {
@@ -1311,16 +1369,21 @@ export class CapCutDraft {
     if (dryRun) {
       return { dryRun: true, matchedCount: targets.length, sample: targets.slice(0, 10).map(t => ({ segmentId: t.seg.id, trackIndex: t.trackIndex, text: t.text })) };
     }
+    const warnings = [];
     for (const t of targets) {
       this.setTextStyle(t.seg.id, styleOpts);
       if (styleOpts.posX != null || styleOpts.posY != null || styleOpts.scale != null || styleOpts.rotation != null || styleOpts.opacity != null) {
         this._applyProps(t.seg, styleOpts);
       }
       if (animation) {
-        try { this.addAnimation(t.seg.id, { type: 'in', name: animation, durUs: Math.round(animDurSec * US) }); } catch {}
+        try {
+          this.addAnimation(t.seg.id, { kind: 'in', slug: animation, durSec: animDurSec });
+        } catch (e) {
+          warnings.push(`animation '${animation}' failed: ${e.message}`);
+        }
       }
     }
-    return { dryRun: false, updatedCount: targets.length, updatedFields: Object.keys(styleOpts) };
+    return { dryRun: false, updatedCount: targets.length, updatedFields: Object.keys(styleOpts), ...(warnings.length ? { warnings: [...new Set(warnings)] } : {}) };
   }
 
   setAudioFade(segmentId, { fadeInSec = 0, fadeOutSec = 0 } = {}) {
@@ -1357,8 +1420,7 @@ export class CapCutDraft {
 
     let targetTrackIdx = trackIndex;
     if (targetTrackIdx == null) {
-      const tr = this.addTrack('audio');
-      targetTrackIdx = tr.trackIndex;
+      targetTrackIdx = this.addTrack('audio');
     }
 
     const speechIntervals = [];
@@ -1422,12 +1484,13 @@ export class CapCutDraft {
           if (iv.endUs < p.atUs || iv.startUs > segEndUs) continue;
           const relStart = Math.max(0, (iv.startUs - p.atUs) / US);
           const relEnd = Math.min(p.durUs / US, (iv.endUs - p.atUs) / US);
+          const segDurSec = p.durUs / US;
           const rampIn = Math.max(0, relStart - duckMarginSec);
-          const rampOut = Math.min(p.durUs / US, relEnd + duckMarginSec);
-          kfs.push({ property: 'volume', timeSec: +rampIn.toFixed(3), value: volume, easing: 'ease-out' });
+          const rampOut = Math.min(segDurSec, relEnd + duckMarginSec);
+          if (relStart > 0.01) kfs.push({ property: 'volume', timeSec: +rampIn.toFixed(3), value: volume, easing: 'ease-out' });
           kfs.push({ property: 'volume', timeSec: +relStart.toFixed(3), value: duckVolume, easing: 'ease-in-out' });
-          kfs.push({ property: 'volume', timeSec: +relEnd.toFixed(3), value: duckVolume, easing: 'ease-in-out' });
-          kfs.push({ property: 'volume', timeSec: +rampOut.toFixed(3), value: volume, easing: 'ease-in' });
+          if (relEnd > relStart + 0.01) kfs.push({ property: 'volume', timeSec: +relEnd.toFixed(3), value: duckVolume, easing: 'ease-in-out' });
+          if (rampOut > relEnd + 0.01) kfs.push({ property: 'volume', timeSec: +rampOut.toFixed(3), value: volume, easing: 'ease-in' });
         }
         if (kfs.length > 0) {
           this.addKeyframes(p.segmentId, kfs, 'linear');
@@ -1451,7 +1514,7 @@ export class CapCutDraft {
     const analysis = detectPauses(file, { noiseDb, minSilenceSec });
     if (!analysis.speechSegments.length) throw new Error('no speech segments detected; try lowering noiseDb (e.g. -45)');
     if (trackIndex == null || !this.content.tracks[trackIndex]) {
-      trackIndex = this.addTrack('video').trackIndex;
+      trackIndex = this.addTrack('video');
     }
     let cursorUs = Math.round(targetStartSec * US);
     const segments = [];
@@ -1491,7 +1554,10 @@ export class CapCutDraft {
     const segDurSec = s.target_timerange.duration / US;
     const eSec = endSec != null ? Math.min(segDurSec, endSec) : segDurSec;
     if (eSec <= startSec) throw new Error(`endSec (${eSec}) must be greater than startSec (${startSec})`);
-    const built = buildCameraMoveKeyframes(move, { startSec, endSec: eSec, intensity, focusX, focusY });
+    const baseScale = s.clip?.scale?.x || 1;
+    const baseX = s.clip?.transform?.x || 0;
+    const baseY = s.clip?.transform?.y || 0;
+    const built = buildCameraMoveKeyframes(move, { startSec, endSec: eSec, intensity, focusX, focusY, baseScale, baseX, baseY });
     if (replace && Array.isArray(s.common_keyframes)) {
       const sUs = Math.round(startSec * US);
       const eUs = Math.round(eSec * US);
@@ -1551,7 +1617,7 @@ export class CapCutDraft {
 
   setCrop(segmentId, { left = 0, right = 0, top = 0, bottom = 0, ratio = 'free', reset = false } = {}) {
     const { s } = this._find(segmentId);
-    const [k, mat] = findMat(this.content, s.material_id);
+    const [k, mat] = this._ensureUniqueMaterial(s);
     if (!mat || (k !== 'videos' && k !== 'images')) throw new Error(`segment ${segmentId} is not a video/image segment`);
     if (reset) {
       mat.crop = { lower_left_x: 0, lower_left_y: 1, lower_right_x: 1, lower_right_y: 1, upper_left_x: 0, upper_left_y: 0, upper_right_x: 1, upper_right_y: 0 };
@@ -1625,6 +1691,7 @@ export class CapCutDraft {
     if (riClash) issues.push(`${riClash} overlapping segment pair(s) share a render_index (ambiguous layer order)`);
     else if (ris.size < [...ris.values()].reduce((n, a) => n + a.length, 0)) warnings.push('some non-overlapping segments share a render_index (harmless; CapCut does this for sequential clips)');
     for (const s of (c.materials?.videos || [])) if (s.path && !fs.existsSync(s.path)) issues.push(`missing media file: ${s.path}`);
+    for (const s of (c.materials?.audios || [])) if (s.path && !fs.existsSync(s.path)) issues.push(`missing audio file: ${s.path}`);
     return { ok: issues.length === 0, issues, warnings };
   }
 
@@ -1648,12 +1715,23 @@ export function cloneDraft(base, newName, { empty = false } = {}) {
   if (fs.existsSync(dst)) throw new Error(`draft already exists: ${newName}`);
   fs.mkdirSync(dst, { recursive: true });
   for (const fn of fs.readdirSync(src)) { const s = path.join(src, fn); try { if (fs.statSync(s).isFile()) fs.copyFileSync(s, path.join(dst, fn)); } catch {} }
+  let newId = uid();
   if (empty) {
     const d = new CapCutDraft(newName);
     for (const k of Object.keys(d.content.materials)) if (Array.isArray(d.content.materials[k])) d.content.materials[k] = [];
     for (const tr of d.content.tracks) tr.segments = [];
-    d.content.duration = 0; d.content.id = uid(); d.content.name = newName;
+    d.content.duration = 0; d.content.id = newId; d.content.name = newName;
     fs.writeFileSync(path.join(dst, 'draft_content.json'), JSON.stringify(d.content));
+  }
+  const metaFile = path.join(dst, 'draft_meta_info.json');
+  if (fs.existsSync(metaFile)) {
+    try {
+      const meta = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
+      meta.draft_name = newName;
+      meta.draft_id = newId;
+      if (empty) meta.tm_duration = 0;
+      fs.writeFileSync(metaFile, JSON.stringify(meta));
+    } catch {}
   }
   return { created: newName, dir: dst };
 }
