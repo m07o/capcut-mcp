@@ -21,7 +21,7 @@ description: >-
    - On a dark background, duplicate each word layer, set an accent color (`#A855F7` / `#38BDF8`), trim to `0.2s`, add `fade-out` + `capcut_add_effect` (`slug: "edge-glow"`, `value: 0.35`).
 
 4. **Mixed-Font Text Composition:**
-   - Pick 1 primary keyword (`bold: true`, `fontSize: 48`, `#111111`), surround it with smaller secondary words (`fontSize: 18–24`, `#4B5563` / `#9CA3AF`, italic/script) in a tight cluster, and animate with `slide-up` / `fade-in`.
+   - Pick 1 primary keyword (`bold: true`, `fontSize: 48`, `#111111`), surround it with smaller secondary words (`fontSize: 18–24`, `#4B5563` / `#9CA3AF`, italic/script) in a tight cluster, and animate with `pop-up` / `fade-in`.
 
 5. **SaaS Text Animation:**
    - Reveal words with bouncy slide-up, style the final keyword as `bold: true, italic: true` in an accent color (`#3B82F6`), group into a Compound Clip, and keyframe `position_x` (`cubic-ease`) so the active phrase glides smoothly into center.

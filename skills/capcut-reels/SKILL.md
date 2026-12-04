@@ -37,7 +37,7 @@ This skill drives real CapCut desktop projects through the **capcut MCP** (`capc
    - `capcut_add_text` / `capcut_set_text_style` for bold/italic/stroke/shadow/curved (`curve`) typography.
 
 5. **Group & Polish with Compound Clips + Global Effects.**
-   - `capcut_create_compound_clip` to group scene layers so you can apply a unified zoom/rotation keyframe or global effect (`capcut_add_effect`, e.g. `blur` or `chromatic-aberration`) across the whole composition.
+   - `capcut_create_compound_clip` to group scene layers so you can apply a unified zoom/rotation keyframe or global effect (`capcut_add_effect`, e.g. `blur` or `chromatic`) across the whole composition.
 
 6. **Validate & Save.**
    - `capcut_validate` → ensure CapCut is closed → `capcut_save`.

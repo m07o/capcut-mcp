@@ -15,4 +15,4 @@ description: >-
    - For non-spinning hard-shake hits, use `style: "hard-shake"`.
 
 3. **Transition Between Clips:**
-   - Add `capcut_add_transition` (`slug: "radial-blur"` or `"rgb-glitch"`, `durSec: 0.25`) between fast beat clips.
+   - Add `capcut_add_transition` (`slug: "vertical-blur-ii"` or `"rgb-glitch"`, `durSec: 0.25`) between fast beat clips.

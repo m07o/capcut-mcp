@@ -19,5 +19,5 @@ description: >-
 
 3. **Countdown Timer Ring:**
    - Base gray ring: `capcut_add_shape` `shape: "circle"`, `color: "#00000000"`, `strokeColor: "#4B5563"`, `strokeWidth: 24`.
-   - Active blue ring on top: `capcut_add_shape` `shape: "circle"`, `color: "#00000000"`, `strokeColor: "#3B82F6"`, `strokeWidth: 24` + `capcut_add_animation` `kind: "out"`, `slug: "clock-wipe"` (or `"fade-out"`).
+   - Active blue ring on top: `capcut_add_shape` `shape: "circle"`, `color: "#00000000"`, `strokeColor: "#3B82F6"`, `strokeWidth: 24` + `capcut_add_animation` `kind: "out"`, `slug: "fade-out"` (or animate a `capcut_add_mask` reveal).
    - Place timed countdown numbers (`10`, `9`, ..., `1`) in the center.

@@ -4,7 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import crypto from 'crypto';
-import { execSync, execFileSync } from 'child_process';
+import { execSync, execFileSync, spawnSync } from 'child_process';
 import { renderShapePng } from './shapes.js';
 import { listCameraMoves, buildCameraMoveKeyframes } from './camera_moves.js';
 
@@ -43,9 +43,10 @@ function findEnumItem(category, slug) {
   const list = enums[category];
   if (!Array.isArray(list)) return null;
   const q = String(slug).toLowerCase().trim();
+  const qDash = q.replace(/_/g, '-');
   return (
-    list.find(x => (x.slug || '').toLowerCase() === q) ||
-    list.find(x => (x.name || x.title || '').toLowerCase() === q) ||
+    list.find(x => (x.slug || '').toLowerCase() === q || (x.slug || '').toLowerCase() === qDash) ||
+    list.find(x => (x.name || x.title || '').toLowerCase() === q || (x.name || x.title || '').toLowerCase() === qDash) ||
     list.find(x => (x.member || '').toLowerCase() === q) ||
     null
   );
@@ -696,6 +697,9 @@ export class CapCutDraft {
     );
     if (hasCollision) {
       if (ripple) {
+        if (targetUs > segStart + 1000 && targetUs < segStart + segDur - 1000 && this.content.tracks.indexOf(tr) === ti) {
+          this.splitSegment(segmentId, targetUs);
+        }
         for (const x of (targetTrack.segments || [])) {
           if (x.target_timerange.start >= targetUs - 1000) x.target_timerange.start += freezeDurUs;
         }
@@ -1250,6 +1254,7 @@ export class CapCutDraft {
       }
       const segCopy = clone(s);
       segCopy.target_timerange.start -= minStart;
+      segCopy.track_render_index = subDraft.tracks.indexOf(trackMap.get(tr.id));
       trackMap.get(tr.id).segments.push(segCopy);
 
       const [mk, mv] = findMat(this.content, s.material_id);
@@ -1291,9 +1296,18 @@ export class CapCutDraft {
     compSeg.clip = { alpha: 1, flip: { horizontal: false, vertical: false }, rotation: 0, scale: { x: 1, y: 1 }, transform: { x: 0, y: 0 } };
     compSeg.render_index = this._nextRender();
 
-    const targetTrack = trackIndex != null && this.content.tracks[trackIndex]
+    let targetTrack = trackIndex != null && this.content.tracks[trackIndex]
       ? this.content.tracks[trackIndex]
       : this._resolveTrack({}, 'video');
+    if (trackIndex == null) {
+      const collides = (targetTrack.segments || []).some(
+        x => x.target_timerange.start < maxEnd && (x.target_timerange.start + x.target_timerange.duration) > minStart
+      );
+      if (collides) {
+        const newIdx = this.addTrack('video', name);
+        targetTrack = this.content.tracks[newIdx];
+      }
+    }
     compSeg.track_render_index = this.content.tracks.indexOf(targetTrack);
     targetTrack.segments.push(compSeg);
     this._recalcDuration();
@@ -1609,7 +1623,7 @@ export class CapCutDraft {
     };
     this._applyProps(seg, placeOpts);
     const track = this._resolveTrack({ trackIndex }, 'sticker');
-    seg.track_render_index = this.content.tracks.indexOf(track);
+    seg.track_render_index = placeOpts.trackRenderIndex != null ? placeOpts.trackRenderIndex : this.content.tracks.indexOf(track);
     track.segments.push(seg);
     this.content.duration = Math.max(this.content.duration || 0, atUs + durUs);
     return { segmentId: seg.id, materialId: mat.id, resourceId: resId, endUs: atUs + durUs };
@@ -1796,12 +1810,8 @@ export function detectPauses(file, { noiseDb = -35, minSilenceSec = 0.6 } = {}) 
   if (!fs.existsSync(file)) throw new Error(`media file not found: ${file}`);
   const totalSec = (probeDur(file) || 0) / US;
   if (totalSec <= 0) throw new Error(`could not determine duration of ${file}`);
-  let stderr = '';
-  try {
-    stderr = execSync(`ffmpeg -hide_banner -i ${JSON.stringify(file)} -af silencedetect=noise=${noiseDb}dB:d=${minSilenceSec} -f null - 2>&1`, { encoding: 'utf8' });
-  } catch (e) {
-    stderr = (e.stdout || '') + (e.stderr || '');
-  }
+  const proc = spawnSync('ffmpeg', ['-hide_banner', '-i', file, '-af', `silencedetect=noise=${noiseDb}dB:d=${minSilenceSec}`, '-f', 'null', '-'], { encoding: 'utf8' });
+  const stderr = (proc.stderr || '') + (proc.stdout || '');
   const silences = [];
   let curStart = null;
   for (const line of stderr.split(/\r?\n/)) {

@@ -47,7 +47,7 @@ s.tool('capcut_set_canvas', 'Set canvas aspect ratio (9:16, 16:9, 1:1, 4:5, 3:4,
     width: z.number().int().optional(), height: z.number().int().optional(), fps: z.number().optional() },
   wrap(async ({ draft, ratio, width, height, fps }) => get(draft).setCanvas({ ratio, width, height, fps })));
 
-s.tool('capcut_list_presets', 'Search available CapCut slugs for masks, transitions, scene_effects, character_effects, image_intros/outros/combos, text_intros/outros/loop_anims.',
+s.tool('capcut_list_presets', 'Search available CapCut slugs in enums.json (masks, transitions, scene_effects, image_intros, image_outros, text_intros, text_outros).',
   { category: z.string().optional().describe('e.g. masks, transitions, scene_effects, text_intros, image_intros'),
     search: z.string().optional().describe('keyword filter e.g. blur, chromatic, wide, type, slide, fade, filmstrip'),
     freeOnly: z.boolean().optional().describe('if true, excludes VIP/Pro-only presets') },
@@ -218,7 +218,7 @@ s.tool('capcut_set_color_adjust', 'Adjust color/tone (brightness, contrast, satu
   wrap(async ({ draft, segmentId, ...opts }) => get(draft).setColorAdjust(segmentId, opts)));
 
 s.tool('capcut_add_effect', 'Add a scene/character effect or filter (e.g. blur, chromatic, wide-angle) on an effect/filter track.',
-  { draft: z.string(), slug: z.string().describe('effect slug from capcut_list_presets, e.g. blur, chromatic-aberration, wide-angle'),
+  { draft: z.string(), slug: z.string().describe('effect slug from capcut_list_presets, e.g. blur, chromatic, wide-angle'),
     atSec: z.number(), durSec: z.number().optional(),
     value: z.number().optional().describe('master intensity 0..1'),
     params: z.array(z.number()).optional().describe('per-knob adjust_params values 0..1'),
@@ -234,7 +234,7 @@ s.tool('capcut_add_animation', 'Add an intro (in), outro (out), or combo (group)
     resourceId: z.string().optional(), effectId: z.string().optional(), name: z.string().optional() },
   wrap(async ({ draft, segmentId, ...opts }) => get(draft).addAnimation(segmentId, opts)));
 
-s.tool('capcut_add_transition', 'Add a transition (e.g. dissolve, rgb-glitch, radial-blur) after a segment.',
+s.tool('capcut_add_transition', 'Add a transition (e.g. dissolve, rgb-glitch, vertical-blur-ii, pull-in) after a segment.',
   { draft: z.string(), segmentId: z.string(), slug: z.string().optional(), durSec: z.number().optional(), isOverlap: z.boolean().optional() },
   wrap(async ({ draft, segmentId, slug, durSec, isOverlap }) => get(draft).addTransition(segmentId, { slug, durSec, isOverlap })));
 
