@@ -740,7 +740,7 @@ export class CapCutDraft {
     }
   }
 
-  applyBeatHits({ beatsSec = [], style = 'hard-shake', durSec = 0.3, intensity = 0.6, segmentId } = {}) {
+  applyBeatHits({ beatsSec = [], style = 'hard-shake', durSec = 0.3, intensity = 0.6, segmentId, trackIndex } = {}) {
     if (!Array.isArray(beatsSec) || beatsSec.length === 0) throw new Error('beatsSec array is required');
     const added = [];
     const shakeTrack = style === 'zoom-punch' ? null : this.addTrack('effect', 'beat-shake');
@@ -760,7 +760,13 @@ export class CapCutDraft {
           targetSeg = this._find(segmentId).s;
         } else {
           const tUs = Math.round(t * US);
-          const vTrack = this.content.tracks.find(tr => tr.type === 'video' && (tr.segments || []).length > 0);
+          let vTrack = trackIndex != null ? this.content.tracks[trackIndex] : null;
+          if (!vTrack) {
+            vTrack = this.content.tracks.find(tr => tr.type === 'video' && (tr.segments || []).some(seg => {
+              const [, m] = findMat(this.content, seg.material_id);
+              return m && m.type === 'video' && !(m.path || '').includes('/assets/shapes/');
+            })) || this.content.tracks.find(tr => tr.type === 'video' && (tr.segments || []).length > 0);
+          }
           if (vTrack) {
             targetSeg = vTrack.segments.find(seg => seg.target_timerange.start <= tUs && (seg.target_timerange.start + seg.target_timerange.duration) > tUs);
           }
@@ -1907,15 +1913,15 @@ export function viewFrames(file, {
   if (contactSheet) {
     const effectiveFps = fps && fps > 0
       ? Math.min(10, fps)
-      : +(Math.min(cap, Math.max(1, Math.round(span))) / span).toFixed(4);
-    const frameCount = Math.min(cap, Math.max(1, Math.floor(span * effectiveFps)));
+      : +(cap / span);
+    const frameCount = Math.min(cap, Math.max(1, Math.round(span * effectiveFps)));
     const gridCols = Math.max(1, Math.min(cols || 4, frameCount));
     const gridRows = Math.ceil(frameCount / gridCols);
     const tileW = Math.min(480, Math.max(160, Math.round((width || 1280) / gridCols)));
     const outPath = path.join(dir, `contact_sheet_${sSec.toFixed(1)}s_${eSec.toFixed(1)}s.jpg`);
 
-    const baseVf = `fps=${effectiveFps},scale=${tileW}:-1`;
-    const withTextVf = `${baseVf},drawtext=text='%{pts\\:flt}s':x=8:y=8:fontsize=18:fontcolor=white:box=1:boxcolor=black@0.65,tile=${gridCols}x${gridRows}`;
+    const baseVf = `fps=${effectiveFps.toFixed(4)},scale=${tileW}:-1`;
+    const withTextVf = `${baseVf},setpts=PTS+${sSec}/TB,drawtext=text='%{pts\\:flt}s':x=8:y=8:fontsize=18:fontcolor=white:box=1:boxcolor=black@0.65,tile=${gridCols}x${gridRows}`;
     const plainVf = `${baseVf},tile=${gridCols}x${gridRows}`;
     try {
       execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-ss', String(sSec), '-t', String(span), '-i', file, '-frames:v', '1', '-vf', withTextVf, '-q:v', '3', outPath]);
@@ -1961,12 +1967,13 @@ export function viewFrames(file, {
   return { file, mode: 'frames', outputDir: dir, totalDurationSec: +totalSec.toFixed(3), count: frames.length, frames };
 }
 
-export function analyzeAudioBeats(file, { minGapSec = 0.35, sensitivity = 1.35, maxSec } = {}) {
+export function analyzeAudioBeats(file, { minGapSec = 0.35, sensitivity = 1.35, maxSec, mode = 'bass' } = {}) {
   if (!fs.existsSync(file)) throw new Error(`audio/video file not found: ${file}`);
   const totalSec = (probeDur(file) || 0) / US;
   const sampleRate = 8000;
   const args = ['-hide_banner', '-loglevel', 'error', '-i', file];
   if (maxSec && maxSec > 0) args.push('-t', String(maxSec));
+  if (mode === 'bass') args.push('-af', 'lowpass=f=180');
   args.push('-vn', '-ac', '1', '-ar', String(sampleRate), '-f', 's16le', 'pipe:1');
   const pcm = execFileSync('ffmpeg', args, { maxBuffer: 64 * 1024 * 1024 });
 
@@ -2038,6 +2045,7 @@ export function analyzeAudioBeats(file, { minGapSec = 0.35, sensitivity = 1.35, 
 
   return {
     file,
+    mode,
     durationSec: +(totalSec || (energies.length * winMs) / 1000).toFixed(2),
     estimatedBpm,
     beatsCount: beatsSec.length,
@@ -2045,6 +2053,40 @@ export function analyzeAudioBeats(file, { minGapSec = 0.35, sensitivity = 1.35, 
     dropsSec,
     energyTimeline,
   };
+}
+
+
+export function detectSceneCuts(file, { threshold = 0.35, minGapSec = 0.5, maxSec } = {}) {
+  if (!fs.existsSync(file)) throw new Error(`video file not found: ${file}`);
+  const totalSec = (probeDur(file) || 0) / US;
+  const args = ['-hide_banner', '-i', file];
+  if (maxSec && maxSec > 0) args.push('-t', String(maxSec));
+  args.push('-vf', `select='gt(scene,${threshold})',showinfo`, '-vsync', 'vfr', '-f', 'null', '-');
+  const proc = spawnSync('ffmpeg', args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+  const stderr = (proc.stderr || '') + (proc.stdout || '');
+  const cutsSec = [];
+  let last = -minGapSec;
+  for (const line of stderr.split(/\r?\n/)) {
+    const m = line.match(/pts_time:\s*([0-9.]+)/);
+    if (m) {
+      const t = parseFloat(m[1]);
+      if (t - last >= minGapSec) {
+        cutsSec.push(+t.toFixed(3));
+        last = t;
+      }
+    }
+  }
+  const scenes = [];
+  let start = 0;
+  for (const t of cutsSec) {
+    if (t > start + 0.05) scenes.push({ startSec: +start.toFixed(3), endSec: t, durSec: +(t - start).toFixed(3) });
+    start = t;
+  }
+  const endBound = maxSec && maxSec > 0 ? Math.min(totalSec || maxSec, maxSec) : totalSec;
+  if (endBound > start + 0.05) {
+    scenes.push({ startSec: +start.toFixed(3), endSec: +endBound.toFixed(3), durSec: +(endBound - start).toFixed(3) });
+  }
+  return { file, threshold, totalDurationSec: +totalSec.toFixed(3), cutsCount: cutsSec.length, cutsSec, scenes };
 }
 
 export { listCameraMoves };

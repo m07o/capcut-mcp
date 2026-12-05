@@ -40,7 +40,7 @@ Register in your MCP client (`mcp.json.example` shows the format):
 
 All times at the tool boundary are in **seconds** (converted to microseconds internally).
 
-## Tools (53)
+## Tools (54)
 
 ### Project & Discovery
 | Tool | Purpose |
@@ -51,7 +51,8 @@ All times at the tool boundary are in **seconds** (converted to microseconds int
 | `capcut_set_canvas` | Set aspect ratio (`9:16`, `16:9`, `1:1`, `4:5`, etc.), width/height, fps |
 | `capcut_list_presets` | Search built-in CapCut slugs (masks, effects, transitions, animations) |
 | `capcut_view_frames` | Extract still JPEG frames or timestamped contact sheet grids (up to 10 fps) for precise cut/focus inspection |
-| `capcut_analyze_audio_beats` | Detect exact beat timestamps, major energy drops, BPM, and energy timeline from audio via FFmpeg |
+| `capcut_analyze_audio_beats` | Detect exact kick/bass beat timestamps (`mode: bass/full`), major drops, BPM, and energy timeline via FFmpeg |
+| `capcut_detect_scene_cuts` | Detect exact camera cut timestamps in raw footage via FFmpeg scene-change detection |
 
 ### Media, Procedural Shapes, Stickers & Text
 | Tool | Purpose |

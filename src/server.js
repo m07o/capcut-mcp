@@ -5,7 +5,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { CapCutDraft, cloneDraft, listDrafts, listPresets, detectPauses, viewFrames, analyzeAudioBeats, listCameraMoves, DRAFTS_DIR } from './core.js';
+import { CapCutDraft, cloneDraft, listDrafts, listPresets, detectPauses, viewFrames, analyzeAudioBeats, detectSceneCuts, listCameraMoves, DRAFTS_DIR } from './core.js';
 
 const US = 1e6;
 const open = new Map();                       // name -> live CapCutDraft (unsaved edits)
@@ -155,7 +155,7 @@ s.tool('capcut_set_props', 'Set static transform / opacity / volume / speed / vi
 s.tool('capcut_apply_beat_hits', 'Apply beat-synced effects & motion (hard-shake, spin-blur, flash, glitch, zoom-punch) at an array of beat timestamps (seconds).',
   { draft: z.string(), beatsSec: z.array(z.number()).min(1),
     style: z.enum(['hard-shake', 'spin-blur', 'flash', 'glitch', 'zoom-punch']).optional(),
-    durSec: z.number().optional(), intensity: z.number().optional(), segmentId: z.string().optional() },
+    durSec: z.number().optional(), intensity: z.number().optional(), segmentId: z.string().optional(), trackIndex: z.number().int().optional().describe('target video track index for zoom-punch/spin-blur when segmentId is omitted') },
   wrap(async ({ draft, ...opts }) => get(draft).applyBeatHits(opts)));
 
 s.tool('capcut_enhance_clip', 'Sharpen (and optionally 4K Lanczos upscale) a video/image clip using ffmpeg for crisp high-quality edits.',
@@ -372,8 +372,18 @@ s.tool('capcut_analyze_audio_beats', 'Analyze an audio/video file via FFmpeg RMS
     minGapSec: z.number().min(0.15).max(3).optional().describe('minimum gap between beats in seconds (default 0.35)'),
     sensitivity: z.number().min(1.05).max(3.0).optional().describe('peak threshold multiplier (default 1.35; higher = only stronger hits)'),
     maxSec: z.number().optional().describe('only analyze the first N seconds'),
+    mode: z.enum(['bass', 'full']).optional().describe('bass (default, lowpass 180Hz for kick/808 drops) or full spectrum'),
   },
   wrap(async ({ file, ...opts }) => analyzeAudioBeats(file, opts)));
+
+s.tool('capcut_detect_scene_cuts', 'Detect camera cut timestamps in a raw video via FFmpeg scene-change detection so cutter can split cleanly at real shot boundaries.',
+  {
+    file: z.string().describe('path to video file'),
+    threshold: z.number().min(0.1).max(0.9).optional().describe('scene change sensitivity 0.1..0.9 (default 0.35)'),
+    minGapSec: z.number().min(0.1).max(5).optional().describe('minimum seconds between detected cuts (default 0.5)'),
+    maxSec: z.number().optional(),
+  },
+  wrap(async ({ file, ...opts }) => detectSceneCuts(file, opts)));
 
 s.tool('capcut_mute_track', 'Mute or unmute all segments on a track (e.g. mute original Track 0 video audio for AMV/montage edits).',
   { draft: z.string(), trackIndex: z.number().int().optional().describe('default 0'), muted: z.boolean().optional().describe('default true') },
