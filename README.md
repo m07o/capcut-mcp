@@ -40,7 +40,7 @@ Register in your MCP client (`mcp.json.example` shows the format):
 
 All times at the tool boundary are in **seconds** (converted to microseconds internally).
 
-## Tools (51)
+## Tools (53)
 
 ### Project & Discovery
 | Tool | Purpose |
@@ -50,7 +50,8 @@ All times at the tool boundary are in **seconds** (converted to microseconds int
 | `capcut_clone_draft` | Copy a draft (optionally `empty:true`) for a fresh build |
 | `capcut_set_canvas` | Set aspect ratio (`9:16`, `16:9`, `1:1`, `4:5`, etc.), width/height, fps |
 | `capcut_list_presets` | Search built-in CapCut slugs (masks, effects, transitions, animations) |
-| `capcut_view_frames` | Extract still JPEG frames via FFmpeg so AI can inspect framing before editing |
+| `capcut_view_frames` | Extract still JPEG frames or timestamped contact sheet grids (up to 10 fps) for precise cut/focus inspection |
+| `capcut_analyze_audio_beats` | Detect exact beat timestamps, major energy drops, BPM, and energy timeline from audio via FFmpeg |
 
 ### Media, Procedural Shapes, Stickers & Text
 | Tool | Purpose |
@@ -76,6 +77,7 @@ All times at the tool boundary are in **seconds** (converted to microseconds int
 | `capcut_ripple_edit` | Delete or trim a segment and automatically shift subsequent segments (`rippleAll` optional) |
 | `capcut_detect_pauses` | Detect silent pauses in speech using FFmpeg `silencedetect` |
 | `capcut_add_video_without_pauses` | One-call talking-head jump cuts with optional alternating `punchInZoom` |
+| `capcut_mute_track` | Mute/unmute all segments on a track in one call (ideal for muting raw video audio in AMVs) |
 | `capcut_set_audio_fade` | Set `fadeInSec` and `fadeOutSec` on an audio/video segment |
 | `capcut_add_background_music` | Loop music across the timeline with fades and automatic volume ducking under speech |
 
@@ -107,7 +109,7 @@ All times at the tool boundary are in **seconds** (converted to microseconds int
 | `capcut_validate` | Check overlaps, duplicate IDs, layer order, missing media |
 | `capcut_save` / `capcut_discard` | Persist atomically (with `.mcpbak`) or drop session |
 
-## Built-in AI Skills (`skills/` — 32 Playbooks)
+## Built-in AI Skills (`skills/` — 33 Playbooks)
 - **Talking-Head & Subtitles**: `capcut-talking-head-jumpcut`, `capcut-auto-subtitles-and-highlights`, `capcut-pacing-and-captions`, `capcut-j-cuts-and-pacing`
 - **Camera & Motion**: `capcut-virtual-camera-moves`, `capcut-smooth-keyframe-motion`, `capcut-bounce-and-physics-keyframes`, `capcut-twixtor-speed-ramps`, `capcut-spin-blur-hard-shake`, `capcut-blend-overlays-and-shake-cuts`
 - **Typography & Effects**: `capcut-minimal-typography`, `capcut-7-viral-text-animations`, `capcut-liquid-text-and-glow-outline`, `capcut-glow-lyrics-and-beat-text`, `capcut-counter-and-digit-scroll`, `capcut-text-match-cut-and-spotlight`

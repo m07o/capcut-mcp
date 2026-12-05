@@ -743,7 +743,7 @@ export class CapCutDraft {
   applyBeatHits({ beatsSec = [], style = 'hard-shake', durSec = 0.3, intensity = 0.6, segmentId } = {}) {
     if (!Array.isArray(beatsSec) || beatsSec.length === 0) throw new Error('beatsSec array is required');
     const added = [];
-    const shakeTrack = this.addTrack('effect', 'beat-shake');
+    const shakeTrack = style === 'zoom-punch' ? null : this.addTrack('effect', 'beat-shake');
     const blurTrack = (style === 'hard-shake' || style === 'spin-blur') ? this.addTrack('effect', 'beat-blur') : null;
     for (const t of beatsSec) {
       if (style === 'hard-shake' || style === 'spin-blur') {
@@ -754,30 +754,46 @@ export class CapCutDraft {
       } else if (style === 'glitch') {
         added.push(this.addEffect({ slug: 'glitch', atSec: t, durSec, value: intensity, bindSegmentId: segmentId, trackIndex: shakeTrack }));
       }
-      if (segmentId && (style === 'zoom-punch' || style === 'spin-blur')) {
-        const { s } = this._find(segmentId);
-        const rel = Math.max(0, t - s.target_timerange.start / US);
-        if (style === 'zoom-punch') {
-          const baseScale = s.clip?.scale?.x || 1;
-          const hasSplitScale = (s.common_keyframes || []).some(l => l.property_type === 'KFTypeScaleX' || l.property_type === 'KFTypeScaleY');
-          if (hasSplitScale) {
-            this.addKeyframes(segmentId, [
-              { property: 'scale_x', timeSec: rel, value: +(1.25 * baseScale).toFixed(4) },
-              { property: 'scale_y', timeSec: rel, value: +(1.25 * baseScale).toFixed(4) },
-              { property: 'scale_x', timeSec: rel + durSec, value: +baseScale.toFixed(4), easing: 'cubic-out' },
-              { property: 'scale_y', timeSec: rel + durSec, value: +baseScale.toFixed(4), easing: 'cubic-out' },
-            ]);
-          } else {
-            this.addKeyframes(segmentId, [
-              { property: 'scale', timeSec: rel, value: +(1.25 * baseScale).toFixed(4) },
-              { property: 'scale', timeSec: rel + durSec, value: +baseScale.toFixed(4), easing: 'cubic-out' },
-            ]);
+      if (style === 'zoom-punch' || style === 'spin-blur') {
+        let targetSeg = null;
+        if (segmentId) {
+          targetSeg = this._find(segmentId).s;
+        } else {
+          const tUs = Math.round(t * US);
+          const vTrack = this.content.tracks.find(tr => tr.type === 'video' && (tr.segments || []).length > 0);
+          if (vTrack) {
+            targetSeg = vTrack.segments.find(seg => seg.target_timerange.start <= tUs && (seg.target_timerange.start + seg.target_timerange.duration) > tUs);
           }
-        } else if (style === 'spin-blur') {
-          this.addKeyframes(segmentId, [
-            { property: 'rotation', timeSec: rel, value: 0 },
-            { property: 'rotation', timeSec: rel + durSec, value: 360, easing: 'cubic-out' },
-          ]);
+        }
+        if (targetSeg) {
+          const sid = targetSeg.id;
+          const rel = Math.max(0, t - targetSeg.target_timerange.start / US);
+          const endRel = Math.min(targetSeg.target_timerange.duration / US, rel + durSec);
+          if (style === 'zoom-punch') {
+            const baseScale = targetSeg.clip?.scale?.x || 1;
+            const punch = +(baseScale * (1 + 0.25 * Math.max(0.2, intensity))).toFixed(4);
+            const hasSplitScale = (targetSeg.common_keyframes || []).some(l => l.property_type === 'KFTypeScaleX' || l.property_type === 'KFTypeScaleY');
+            if (hasSplitScale) {
+              this.addKeyframes(sid, [
+                { property: 'scale_x', timeSec: rel, value: punch },
+                { property: 'scale_y', timeSec: rel, value: punch },
+                { property: 'scale_x', timeSec: endRel, value: +baseScale.toFixed(4), easing: 'cubic-out' },
+                { property: 'scale_y', timeSec: endRel, value: +baseScale.toFixed(4), easing: 'cubic-out' },
+              ]);
+            } else {
+              this.addKeyframes(sid, [
+                { property: 'scale', timeSec: rel, value: punch },
+                { property: 'scale', timeSec: endRel, value: +baseScale.toFixed(4), easing: 'cubic-out' },
+              ]);
+            }
+            added.push({ segmentId: sid, type: 'zoom-punch', atSec: t });
+          } else if (style === 'spin-blur') {
+            this.addKeyframes(sid, [
+              { property: 'rotation', timeSec: rel, value: 0 },
+              { property: 'rotation', timeSec: endRel, value: 360, easing: 'cubic-out' },
+            ]);
+            added.push({ segmentId: sid, type: 'spin-blur', atSec: t });
+          }
         }
       }
     }
@@ -1683,6 +1699,19 @@ export class CapCutDraft {
     return { segmentId, action, deltaSec: +(deltaUs / US).toFixed(3), shiftedSegments: shiftedCount, rippleAll };
   }
 
+
+  muteTrack(trackIndex = 0, muted = true) {
+    const tr = this.content.tracks[trackIndex];
+    if (!tr) throw new Error(`no track at index ${trackIndex}`);
+    const vol = muted ? 0 : 1;
+    let count = 0;
+    for (const seg of (tr.segments || [])) {
+      seg.volume = vol;
+      count++;
+    }
+    return { trackIndex, trackType: tr.type, muted: !!muted, volume: vol, segmentsUpdated: count };
+  }
+
   _recalcDuration() { let max = 0; for (const tr of this.content.tracks) for (const s of (tr.segments || [])) max = Math.max(max, s.target_timerange.start + s.target_timerange.duration); this.content.duration = max; }
 
   rawPatch(patch) { deepMerge(this.content, patch); return { ok: true }; }
@@ -1853,31 +1882,169 @@ export function detectPauses(file, { noiseDb = -35, minSilenceSec = 0.6 } = {}) 
   };
 }
 
-export function viewFrames(file, { timesSec, everySec, maxFrames = 6, width = 640, outputDir } = {}) {
+export function viewFrames(file, {
+  timesSec,
+  everySec,
+  startSec = 0,
+  endSec,
+  fps,
+  maxFrames = 6,
+  width = 640,
+  contactSheet = false,
+  cols = 4,
+  outputDir,
+} = {}) {
   if (!fs.existsSync(file)) throw new Error(`media file not found: ${file}`);
   const totalSec = (probeDur(file) || 0) / US;
   const dir = outputDir || fs.mkdtempSync(path.join(os.tmpdir(), 'capcut_frames_'));
   fs.mkdirSync(dir, { recursive: true });
+
+  const sSec = Math.max(0, Number(startSec) || 0);
+  const eSec = endSec != null ? Math.min(totalSec || endSec, Number(endSec)) : (totalSec || sSec + 5);
+  const span = Math.max(0.1, eSec - sSec);
+  const cap = contactSheet ? Math.min(25, Math.max(1, maxFrames || 16)) : Math.min(25, Math.max(1, maxFrames || 6));
+
+  if (contactSheet) {
+    const effectiveFps = fps && fps > 0
+      ? Math.min(10, fps)
+      : +(Math.min(cap, Math.max(1, Math.round(span))) / span).toFixed(4);
+    const frameCount = Math.min(cap, Math.max(1, Math.floor(span * effectiveFps)));
+    const gridCols = Math.max(1, Math.min(cols || 4, frameCount));
+    const gridRows = Math.ceil(frameCount / gridCols);
+    const tileW = Math.min(480, Math.max(160, Math.round((width || 1280) / gridCols)));
+    const outPath = path.join(dir, `contact_sheet_${sSec.toFixed(1)}s_${eSec.toFixed(1)}s.jpg`);
+
+    const baseVf = `fps=${effectiveFps},scale=${tileW}:-1`;
+    const withTextVf = `${baseVf},drawtext=text='%{pts\\:flt}s':x=8:y=8:fontsize=18:fontcolor=white:box=1:boxcolor=black@0.65,tile=${gridCols}x${gridRows}`;
+    const plainVf = `${baseVf},tile=${gridCols}x${gridRows}`;
+    try {
+      execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-ss', String(sSec), '-t', String(span), '-i', file, '-frames:v', '1', '-vf', withTextVf, '-q:v', '3', outPath]);
+    } catch {
+      execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-ss', String(sSec), '-t', String(span), '-i', file, '-frames:v', '1', '-vf', plainVf, '-q:v', '3', outPath]);
+    }
+    const timestamps = Array.from({ length: frameCount }, (_, i) => +(sSec + i / effectiveFps).toFixed(2));
+    return {
+      file,
+      mode: 'contactSheet',
+      contactSheetPath: outPath,
+      grid: `${gridCols}x${gridRows}`,
+      startSec: +sSec.toFixed(2),
+      endSec: +eSec.toFixed(2),
+      fps: +effectiveFps.toFixed(3),
+      frameCount,
+      timestamps,
+      totalDurationSec: +totalSec.toFixed(3),
+    };
+  }
+
   let times = Array.isArray(timesSec) && timesSec.length ? timesSec : null;
   if (!times) {
-    if (everySec && everySec > 0 && totalSec > 0) {
+    if (fps && fps > 0) {
+      const step = 1 / Math.min(10, fps);
       times = [];
-      for (let t = 0; t < totalSec && times.length < maxFrames; t += everySec) times.push(+t.toFixed(2));
-    } else if (totalSec > 0) {
-      const n = Math.min(maxFrames, Math.max(1, Math.floor(totalSec)));
-      times = Array.from({ length: n }, (_, i) => +((i + 0.5) * (totalSec / n)).toFixed(2));
+      for (let t = sSec; t < eSec && times.length < cap; t += step) times.push(+t.toFixed(3));
+    } else if (everySec && everySec > 0) {
+      times = [];
+      for (let t = sSec; t < eSec && times.length < cap; t += everySec) times.push(+t.toFixed(2));
     } else {
-      times = [0];
+      const n = Math.min(cap, Math.max(1, Math.floor(span)));
+      times = Array.from({ length: n }, (_, i) => +(sSec + (i + 0.5) * (span / n)).toFixed(2));
     }
   }
-  times = times.slice(0, maxFrames);
+  times = times.slice(0, cap);
   const frames = [];
   times.forEach((t, idx) => {
     const out = path.join(dir, `frame_${String(idx + 1).padStart(2, '0')}_${t}s.jpg`);
     execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-ss', String(t), '-i', file, '-vframes', '1', '-vf', `scale=${width}:-1`, out]);
     if (fs.existsSync(out)) frames.push({ timeSec: t, path: out });
   });
-  return { file, outputDir: dir, totalDurationSec: +totalSec.toFixed(3), count: frames.length, frames };
+  return { file, mode: 'frames', outputDir: dir, totalDurationSec: +totalSec.toFixed(3), count: frames.length, frames };
+}
+
+export function analyzeAudioBeats(file, { minGapSec = 0.35, sensitivity = 1.35, maxSec } = {}) {
+  if (!fs.existsSync(file)) throw new Error(`audio/video file not found: ${file}`);
+  const totalSec = (probeDur(file) || 0) / US;
+  const sampleRate = 8000;
+  const args = ['-hide_banner', '-loglevel', 'error', '-i', file];
+  if (maxSec && maxSec > 0) args.push('-t', String(maxSec));
+  args.push('-vn', '-ac', '1', '-ar', String(sampleRate), '-f', 's16le', 'pipe:1');
+  const pcm = execFileSync('ffmpeg', args, { maxBuffer: 64 * 1024 * 1024 });
+
+  const winMs = 50;
+  const winSamples = Math.round((sampleRate * winMs) / 1000);
+  const totalSamples = Math.floor(pcm.length / 2);
+  const energies = [];
+  for (let i = 0; i + winSamples <= totalSamples; i += winSamples) {
+    let sumSq = 0;
+    for (let j = 0; j < winSamples; j++) {
+      const sample = pcm.readInt16LE((i + j) * 2) / 32768;
+      sumSq += sample * sample;
+    }
+    energies.push(Math.sqrt(sumSq / winSamples));
+  }
+  if (!energies.length) throw new Error(`no audio samples decoded from ${file}`);
+
+  const maxE = Math.max(...energies, 1e-6);
+  const norm = energies.map(e => e / maxE);
+  const flux = norm.map((v, i) => (i === 0 ? 0 : Math.max(0, v - norm[i - 1])));
+  const localWin = 20;
+  const minGapWin = Math.max(1, Math.round((minGapSec * 1000) / winMs));
+
+  const beatsSec = [];
+  let lastBeatIdx = -minGapWin;
+  for (let i = 2; i < flux.length - 1; i++) {
+    if (i - lastBeatIdx < minGapWin) continue;
+    const lo = Math.max(0, i - localWin);
+    const hi = Math.min(flux.length, i + localWin);
+    let mean = 0;
+    for (let k = lo; k < hi; k++) mean += flux[k];
+    mean /= (hi - lo);
+    const isPeak = flux[i] >= flux[i - 1] && flux[i] >= flux[i + 1];
+    if (isPeak && flux[i] > Math.max(0.06, mean * sensitivity) && norm[i] > 0.15) {
+      beatsSec.push(+((i * winMs) / 1000).toFixed(2));
+      lastBeatIdx = i;
+    }
+  }
+
+  const secCount = Math.ceil((energies.length * winMs) / 1000);
+  const energyTimeline = [];
+  for (let s = 0; s < secCount; s++) {
+    const start = s * 20;
+    const slice = norm.slice(start, start + 20);
+    const avg = slice.length ? slice.reduce((a, b) => a + b, 0) / slice.length : 0;
+    energyTimeline.push({ sec: s, energy: Math.round(avg * 100) });
+  }
+  const dropsSec = [];
+  for (let s = 1; s < energyTimeline.length; s++) {
+    const prev = energyTimeline[s - 1].energy;
+    const cur = energyTimeline[s].energy;
+    if (cur >= 30 && (cur - prev >= 15 || (prev > 0 && cur >= prev * 1.6))) {
+      if (!dropsSec.length || s - dropsSec[dropsSec.length - 1] >= 2) dropsSec.push(s);
+    }
+  }
+  let estimatedBpm = null;
+  if (beatsSec.length >= 4) {
+    const diffs = [];
+    for (let i = 1; i < beatsSec.length; i++) {
+      const d = beatsSec[i] - beatsSec[i - 1];
+      if (d >= 0.25 && d <= 1.5) diffs.push(d);
+    }
+    if (diffs.length) {
+      diffs.sort((a, b) => a - b);
+      const med = diffs[Math.floor(diffs.length / 2)];
+      estimatedBpm = Math.round(60 / med);
+    }
+  }
+
+  return {
+    file,
+    durationSec: +(totalSec || (energies.length * winMs) / 1000).toFixed(2),
+    estimatedBpm,
+    beatsCount: beatsSec.length,
+    beatsSec,
+    dropsSec,
+    energyTimeline,
+  };
 }
 
 export { listCameraMoves };

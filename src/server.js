@@ -5,7 +5,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { CapCutDraft, cloneDraft, listDrafts, listPresets, detectPauses, viewFrames, listCameraMoves, DRAFTS_DIR } from './core.js';
+import { CapCutDraft, cloneDraft, listDrafts, listPresets, detectPauses, viewFrames, analyzeAudioBeats, listCameraMoves, DRAFTS_DIR } from './core.js';
 
 const US = 1e6;
 const open = new Map();                       // name -> live CapCutDraft (unsaved edits)
@@ -350,16 +350,34 @@ s.tool('capcut_add_video_without_pauses', 'Add a talking-head video with silent 
   },
   wrap(async ({ draft, file, ...opts }) => get(draft).addVideoWithoutPauses(file, opts)));
 
-s.tool('capcut_view_frames', 'Extract still JPEG frames from a video at specific timestamps or intervals so you can inspect framing before adding text/camera moves.',
+s.tool('capcut_view_frames', 'Extract still JPEG frames OR a timestamped 4x4 contact sheet grid (contactSheet:true) from a video window (startSec..endSec, fps up to 10) for precise visual cut/focus inspection.',
   {
     file: z.string(),
     timesSec: z.array(z.number()).optional(),
     everySec: z.number().optional(),
-    maxFrames: z.number().int().optional(),
+    startSec: z.number().optional().describe('start of inspection window in seconds'),
+    endSec: z.number().optional().describe('end of inspection window in seconds'),
+    fps: z.number().min(0.1).max(10).optional().describe('frames per second inside startSec..endSec (up to 10 fps for precision zoom)'),
+    maxFrames: z.number().int().optional().describe('max frames (default 6, or up to 25 in contactSheet mode)'),
     width: z.number().int().optional(),
+    contactSheet: z.boolean().optional().describe('if true, combines frames with printed timestamps into a single tiled JPEG grid'),
+    cols: z.number().int().min(1).max(6).optional().describe('columns in contactSheet grid (default 4)'),
     outputDir: z.string().optional(),
   },
   wrap(async ({ file, ...opts }) => viewFrames(file, opts)));
+
+s.tool('capcut_analyze_audio_beats', 'Analyze an audio/video file via FFmpeg RMS onset detection to return exact beat timestamps (beatsSec), major energy drops (dropsSec), estimated BPM, and per-second energy timeline.',
+  {
+    file: z.string().describe('path to .mp3/.wav/.mp4 audio or video file'),
+    minGapSec: z.number().min(0.15).max(3).optional().describe('minimum gap between beats in seconds (default 0.35)'),
+    sensitivity: z.number().min(1.05).max(3.0).optional().describe('peak threshold multiplier (default 1.35; higher = only stronger hits)'),
+    maxSec: z.number().optional().describe('only analyze the first N seconds'),
+  },
+  wrap(async ({ file, ...opts }) => analyzeAudioBeats(file, opts)));
+
+s.tool('capcut_mute_track', 'Mute or unmute all segments on a track (e.g. mute original Track 0 video audio for AMV/montage edits).',
+  { draft: z.string(), trackIndex: z.number().int().optional().describe('default 0'), muted: z.boolean().optional().describe('default true') },
+  wrap(async ({ draft, trackIndex, muted }) => get(draft).muteTrack(trackIndex ?? 0, muted !== false)));
 
 s.tool('capcut_list_camera_moves', 'List all 65 procedural virtual camera move presets (zoom, drift, handheld, whip, impact, rotation).',
   { category: z.enum(['zoom', 'drift', 'handheld', 'whip', 'impact', 'rotation']).optional() },
